@@ -19,7 +19,7 @@ local function getTextFromNode(ps)
         txt = txt .. "\n";
     end
     if txt == "" then
-        return nil
+        return "";
     end
     return txt;
 end
@@ -138,6 +138,128 @@ local function criarNodos(node, biblioteca)
     end
 end
 
+local function escapeHTML(s)
+    if not s then return "" end
+    return s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+end
+
+local function converterCor(cor)
+    if not cor or #cor < 9 then return "#dcdcdc" end
+    return "#" .. string.sub(cor, 4, 9)
+end
+
+local function getHTMLFromNode(ps)
+    if not ps then return "" end
+    local txt = ""
+    for _, p in ipairs(ps) do
+        txt = txt .. "<div class='chat-line'>\n"
+        local es = NDB.getChildNodes(p)
+        for _, e in ipairs(es) do
+            if e.ctype == "imageURL" and e.url then
+                local url = e.url
+                if url:sub(1, 6) == "res://" then 
+                    url = "data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" 
+                end
+                local w = e.width and (" width='"..e.width.."'") or ""
+                local h = e.height and (" height='"..e.height.."'") or ""
+                txt = txt .. string.format("  <img src='%s'%s%s />\n", url, w, h)
+            elseif e.text ~= nil then
+                local texto = escapeHTML(e.text):gsub("\n", "<br>")
+                local css = ""
+                if e.color then css = css .. "color: " .. converterCor(e.color) .. "; " end
+                if e.size then css = css .. "font-size: " .. e.size .. "px; " end
+                
+                local span = string.format("<span style='%s'>%s</span>", css, texto)
+                if e.style then
+                    if e.style:find("b") then span = "<b>" .. span .. "</b>" end
+                    if e.style:find("i") then span = "<i>" .. span .. "</i>" end
+                end
+                txt = txt .. "  " .. span .. "\n"
+            end
+        end
+        txt = txt .. "</div>\n"
+    end
+    return txt
+end
+
+local function loadPersonagemHTML(personagem)
+    local promise = personagem:asyncOpenNDB();
+    local node = await(promise);
+    if node.abas then
+        local abas = NDB.getChildNodes(node.abas);
+        local final = ""
+        for _, aba in ipairs(abas) do
+            local nome = escapeHTML(aba.nome_aba)
+            local ps = NDB.getChildNodes(aba.txt);
+            local html = getHTMLFromNode(ps);
+            if html and html ~= "" then
+                final = final .. "<h3>" .. nome .. "</h3>\n" .. html .. "<br/>\n";
+            end
+        end
+        return final;
+    elseif node.txt then
+        local ps = NDB.getChildNodes(node.txt);
+        return getHTMLFromNode(ps);
+    else
+        return "<i>Nenhum texto encontrado no personagem</i>";
+    end
+end
+
+local function selectDirectoryHTML(nomeDiretorioEscolhido, diretorios)
+    if not nomeDiretorioEscolhido then return; end
+    local diretorioEscolhido = getDirectoryFromName(nomeDiretorioEscolhido, diretorios);
+    if not diretorioEscolhido then
+        showMessage("Erro: Diretório escolhido não foi encontrado.");
+        return;
+    end
+
+    local todosOsPersonagens = {};
+    encontrarPersonagensNoDiretorio(diretorioEscolhido, todosOsPersonagens);
+    
+    if #todosOsPersonagens == 0 then
+        showMessage("Nenhum personagem encontrado no diretório.");
+        return;
+    end
+
+    -- Cabeçalho HTML escuro e estiloso
+    local htmlCompleto = {
+        "<!DOCTYPE html>",
+        "<html>",
+        "<head>",
+        "<meta charset='utf-8'>",
+        "<title>Exportação: " .. escapeHTML(nomeDiretorioEscolhido) .. "</title>",
+        "<style>",
+        "  body { background-color: #1e1e22; color: #dcdcdc; font-family: 'Roboto', sans-serif; padding: 20px; }",
+        "  .chat-line { margin-bottom: 5px; line-height: 1.4; word-wrap: break-word; }",
+        "  img { vertical-align: middle; border-radius: 4px; max-width: 100%; }",
+        "  .char-container { background: #2b2b32; padding: 20px; margin-bottom: 20px; border-radius: 8px; border: 1px solid #444; }",
+        "  h2 { color: #fff; border-bottom: 1px solid #555; padding-bottom: 5px; margin-top: 0; }",
+        "  h3 { color: #aaa; font-style: italic; margin-top: 20px; border-bottom: 1px dashed #444; padding-bottom: 5px; }",
+        "</style>",
+        "</head>",
+        "<body>",
+        "<div style='max-width: 900px; margin: 0 auto;'>",
+        "<h1>Diretório: " .. escapeHTML(nomeDiretorioEscolhido) .. "</h1><hr/><br/>"
+    }
+
+    -- Injeta cada personagem no HTML
+    for _, personagem in ipairs(todosOsPersonagens) do
+        table.insert(htmlCompleto, "<div class='char-container'>")
+        table.insert(htmlCompleto, "<h2>" .. escapeHTML(personagem.name or "Desconhecido") .. "</h2>")
+        table.insert(htmlCompleto, loadPersonagemHTML(personagem))
+        table.insert(htmlCompleto, "</div>")
+    end
+
+    table.insert(htmlCompleto, "</div></body></html>")
+
+    local textoHTML = table.concat(htmlCompleto, "\n")
+    
+    local stream = Utils.newMemoryStream();
+    stream:writeBinary("utf8", textoHTML);
+    stream.position = 0;
+    Dialogs.saveFile("Salvar HTML do Diretório", stream, nomeDiretorioEscolhido .. ".html", "text/html");
+end
+
 function M.exportarxml(mesa)
     local biblioteca = mesa.biblioteca;
     local bibliotecapromise = NDB.newMemNodeDatabase();
@@ -188,6 +310,30 @@ function M.iniciarExportacao(mesa)
         Dialogs.choose("Selecione o diretório para exportar", nomesDiretorios,
             function(selected, selectedIndex, selectedText)
                 selectDirectory(selectedText, diretorios)
+            end);
+    end)
+end
+
+function M.iniciarExportacaoHTML(mesa)
+    Async.execute(function()
+        if not mesa then return; end
+        local biblioteca = mesa.biblioteca;
+        local itens = biblioteca.children or {};
+        local diretorios = {};
+        local nomesDiretorios = {};
+
+        if biblioteca and itens then
+            diretoriosOfBiblioteca(itens, diretorios, nomesDiretorios);
+        end
+
+        if #nomesDiretorios == 0 then
+            showMessage("Nenhum diretório encontrado na biblioteca.");
+            return;
+        end
+
+        Dialogs.choose("Selecione o diretório para exportar (HTML)", nomesDiretorios,
+            function(selected, selectedIndex, selectedText)
+                selectDirectoryHTML(selectedText, diretorios)
             end);
     end)
 end

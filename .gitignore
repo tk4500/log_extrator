@@ -1,1 +1,4 @@
 /output/
+*.xml
+!module.xml
+*.html
