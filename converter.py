@@ -15,6 +15,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .chat-line {{ margin-bottom: 5px; line-height: 1.4; word-wrap: break-word; }}
   img {{ vertical-align: middle; border-radius: 4px; max-width: 100%; }}
   h2 {{ color: #fff; border-bottom: 1px solid #444; padding-bottom: 5px; }}
+  h3 {{ color: #bfbfbf; margin-top: 25px; border-bottom: 1px dashed #444; padding-bottom: 5px; }}
+  hr {{ border: 0; height: 1px; background: #333; margin: 25px 0; }}
 </style>
 </head>
 <body>
@@ -107,26 +109,29 @@ def criar_arquivo_html(file_element, caminho_atual):
     abas_element = ficha_element.find('abas')
 
     if abas_element is not None:
-        nome_pasta_com_prefixo = f"Multiabas - {nome_base_sanitizado}"
-        pasta_do_arquivo = os.path.join(caminho_atual, nome_pasta_com_prefixo)
-        os.makedirs(pasta_do_arquivo, exist_ok=True)
-        print(f"  > Criando pasta para abas: '{pasta_do_arquivo}'")
+        caminho_completo_arquivo = os.path.join(caminho_atual, f"{nome_base_sanitizado}.html")
+        print(f"  > Gerando arquivo HTML unificado para Multiabas: '{caminho_completo_arquivo}'")
+
+        conteudo_total_abas = []
 
         for item_element in abas_element.findall('item'):
             nome_aba_original = item_element.get('nome_aba')
             if not nome_aba_original: continue
             
-            nome_aba_sanitizado = sanitizar_nome_arquivo(nome_aba_original)
-            caminho_completo_aba = os.path.join(pasta_do_arquivo, f"{nome_aba_sanitizado}.html")
-            
             txt_element = item_element.find('txt')
             conteudo_html = extrair_conteudo_html(txt_element)
             
-            html_final = HTML_TEMPLATE.format(titulo=nome_aba_original, conteudo=conteudo_html)
+            # Adiciona o título da aba e seu conteúdo na lista
+            conteudo_total_abas.append(f"<h3>Aba: {nome_aba_original}</h3>\n{conteudo_html}")
             
-            with open(caminho_completo_aba, 'w', encoding='utf-8') as f:
-                f.write(html_final)
-            print(f"    - Escrevendo arquivo HTML da aba: '{caminho_completo_aba}'")
+        # Junta todas as abas separadas por uma linha horizontal
+        conteudo_final = "\n<hr>\n".join(conteudo_total_abas)
+        
+        html_final = HTML_TEMPLATE.format(titulo=nome_base_arquivo_original, conteudo=conteudo_final)
+        
+        with open(caminho_completo_arquivo, 'w', encoding='utf-8') as f:
+            f.write(html_final)
+            
     else:
         caminho_completo_arquivo = os.path.join(caminho_atual, f"{nome_base_sanitizado}.html")
         txt_element = ficha_element.find('txt')
