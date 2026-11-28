@@ -120,20 +120,54 @@ end
 
 
 
-local function criarNodos(node, biblioteca)
+local function escapeXMLAttr(s)
+    if not s then return "" end
+    return tostring(s)
+        :gsub("&", "&amp;")
+        :gsub("<", "&lt;")
+        :gsub(">", "&gt;")
+        :gsub('"', "&quot;")
+        :gsub("'", "&apos;")
+end
+
+local function normalizarFichaXML(xmlStr)
+    if not xmlStr or xmlStr == "" then
+        return "<ficha/>"
+    end
+    local semHeader = xmlStr:gsub("^<%?xml.-%?>%s*", "")
+    if semHeader:match("^<ficha[%s/>]") then
+        return semHeader
+    end
+    local tag, attrs, body = semHeader:match("^<([%w_]+)(.-)>(.*)</%1>%s*$")
+    if tag then
+        return "<ficha" .. attrs .. ">" .. body .. "</ficha>"
+    end
+    local selfTag, selfAttrs = semHeader:match("^<([%w_]+)(.-)/>%s*$")
+    if selfTag then
+        return "<ficha" .. selfAttrs .. "/>"
+    end
+    return "<ficha>" .. semHeader .. "</ficha>"
+end
+
+local function exportarNodosParaStream(stream, biblioteca)
     local filhos = biblioteca.children or {};
     for _, filho in ipairs(filhos) do
         if filho.tipo == "diretorio" then
-            local nodoFilho = NDB.createChildNode(node, "dir");
-            nodoFilho.nome = filho.name or "Diretório sem nome";
-            criarNodos(nodoFilho, filho);
+            local nomeDir = escapeXMLAttr(filho.name or "Diretório sem nome");
+            stream:writeBinary("utf8", '<dir nome="' .. nomeDir .. '">\n');
+            exportarNodosParaStream(stream, filho);
+            stream:writeBinary("utf8", '</dir>\n');
         elseif filho.tipo == "personagem" then
-            Log.i("Criando nodo para personagem: " .. (filho.name or "Desconhecido"));
-            local nodoFilho = NDB.createChildNode(node, "file");
-            nodoFilho.nome = filho.name or "Diretório sem nome";
+            local nomeChar = filho.name or "Desconhecido";
+            Log.i("Exportando personagem para disco: " .. nomeChar);
             local filhopromise = filho:asyncOpenNDB();
             local sucesso, personagem = pawait(filhopromise);
-            nodoFilho.ficha = personagem;
+            if sucesso and personagem then
+                local xmlFicha = normalizarFichaXML(NDB.exportXML(personagem));
+                stream:writeBinary("utf8", '<file nome="' .. escapeXMLAttr(nomeChar) .. '">' .. xmlFicha .. '</file>\n');
+            else
+                Log.w("Falha ao abrir NDB do personagem: " .. nomeChar);
+            end
         end
     end
 end
@@ -261,23 +295,38 @@ local function selectDirectoryHTML(nomeDiretorioEscolhido, diretorios)
 end
 
 function M.exportarxml(mesa)
-    local biblioteca = mesa.biblioteca;
-    local bibliotecapromise = NDB.newMemNodeDatabase();
-    local node = await(bibliotecapromise);
-    if not biblioteca then
-        showMessage("A biblioteca da mesa não foi encontrada.");
-        return;
-    end
-    if not node then
-        showMessage("Erro ao criar o banco de dados temporário.");
-        return;
-    end
-    criarNodos(node, biblioteca);
-    local xmlCompleto = NDB.exportXML(node);
-    local stream = Utils.newMemoryStream();
-    stream:writeBinary("utf8", xmlCompleto);
-    stream.position = 0;
-    Dialogs.saveFile("Salvar Personagem XML", stream, mesa.nome .. ".xml", "text/plain");
+    Async.execute(function()
+        if not mesa then
+            showMessage("Este plugin só pode ser executado a partir de uma mesa.");
+            return;
+        end
+        local biblioteca = mesa.biblioteca;
+        if not biblioteca then
+            showMessage("A biblioteca da mesa não foi encontrada.");
+            return;
+        end
+
+        local tempFileName = "export_temp.xml";
+        local stream = VHD.openFile(tempFileName, "w+");
+        if not stream then
+            showMessage("Erro ao criar arquivo temporário em disco.");
+            return;
+        end
+
+        stream:writeBinary("utf8", '<?xml version="1.0" encoding="UTF-8"?>\n<database>\n');
+        exportarNodosParaStream(stream, biblioteca);
+        stream:writeBinary("utf8", '</database>\n');
+        stream.position = 0;
+
+        local function limparTemp()
+            if stream then
+                stream:close();
+            end
+            VHD.deleteFile(tempFileName);
+        end
+
+        Dialogs.saveFile("Salvar Personagem XML", stream, (mesa.nome or "mesa") .. ".xml", "text/xml", limparTemp, limparTemp);
+    end)
 end
 
 function M.iniciarExportacao(mesa)
